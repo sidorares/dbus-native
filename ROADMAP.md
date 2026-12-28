@@ -124,9 +124,20 @@ Blocks are sized to be one PR each and are listed in the order they should
 land. §2.1 is security-relevant and should go first; §2.2 is the largest win
 and is independent of it.
 
-### 2.1 Harden the read loop against malformed input
+### 2.1 Harden the read loop against malformed input — DONE
 
-**Severity: high — a hostile or buggy peer can crash the process.**
+In place at 0.15.1. `lib/message.js` rejects a declared header-fields or body
+length over `constants.maxMessageSize` (128 MiB) with a `ProtocolError` before
+allocating, pads with `align8()` (`Math.ceil(n / 8) * 8`), and `unmarshall()`
+reads a body only when the body length is non-zero and there is a signature.
+`readString` in `lib/dbus-buffer.js` throws when a declared length, plus its
+trailing NUL, runs past the end of the message. A parse error goes through
+`fail()`, which stops reading; `index.js` emits it as `'error'` and destroys
+the stream. Covered by `test/message-framing.js` and `test/errors.js`.
+
+The findings below are kept as the record of the audit.
+
+**Severity (at the audit): high — a hostile or buggy peer could crash the process.**
 
 `lib/message.js` reads a 16-byte header, trusts the declared lengths, and calls
 `onMessage()` from inside the `'readable'` handler with no error boundary.
@@ -163,9 +174,18 @@ pos, pos + len)` silently clamps to the buffer end, so a corrupt length field
   `'readable'` handler and becomes an uncaught exception. Catch it, emit it on
   the connection as `'error'`, and stop parsing that connection.
 
-### 2.2 Isolate user handlers from the read loop
+### 2.2 Isolate user handlers from the read loop — DONE
 
-**Severity: high — an ordinary application bug kills the process.**
+In place at 0.15.1. Dispatch in `lib/message.js` is wrapped, so a throw from a
+listener goes to the `onHandlerError` callback instead of unwinding through the
+parser. `index.js` emits it as the connection's `'handlerError'` event, and when
+nothing listens it rethrows on `process.nextTick`, keeping Node's crash default
+while the read loop drains what it has buffered. `docs/api.md` documents
+`handlerError` apart from `'error'`.
+
+The findings below are kept as the record of the audit.
+
+**Severity (at the audit): high — an ordinary application bug killed the process.**
 
 Distinct from §2.1 and worth its own change: message dispatch runs synchronously
 inside the read loop, so an exception in _user_ code unwinds through the parser.
